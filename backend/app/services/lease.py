@@ -5,6 +5,18 @@ from app.services.base import BaseModuleService
 
 
 class LeaseService(BaseModuleService):
+    def _create_entry(self, values):
+        from app.store import store
+        number = str(values.get("租约编号") or "").strip()
+        if number:
+            for row in store.rows(self.MODULE):
+                if (str(row.get("租约编号") or "").strip() == number
+                        and row.get("status") != "已撤回"):
+                    # 同一请求号已受理且旧租约仍可执行：重传原资料只核对着陆记录，
+                    # 不再发第二份可执行租约；旧资格已解除（已撤回）时才允许重新办理。
+                    return row, []
+        return super()._create_entry(values)
+
     def after_create(self, entry):
         from app.store import store
         ttype = entry.get("任务类型", "")

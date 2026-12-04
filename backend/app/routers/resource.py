@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Any
+from typing import Any, Mapping
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.services.base import BaseModuleService
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -19,6 +20,20 @@ def require_service(module: str):
     if service is None:
         raise HTTPException(status_code=404, detail=f"未知业务模块：{module}")
     return service
+
+
+def assemble_filters(
+    service: BaseModuleService, query_params: Mapping[str, str]
+) -> dict[str, str]:
+    """列表与交接导出共用的筛选装配：仅保留清单字段、去空白、忽略空值。
+
+    两处入口必须使用同一份装配结果，保证交接清单的读取与列表口径一致。
+    """
+    return {
+        key: value.strip()
+        for key, value in query_params.items()
+        if key in service.LIST_FIELDS and value.strip()
+    }
 
 
 @router.get("/{module}", response_model=PageResult[dict])
@@ -31,11 +46,7 @@ def list_entries(
     size: int = Query(default=20, ge=1, le=200),
 ) -> PageResult[dict]:
     service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
+    filters = assemble_filters(service, request.query_params)
     items, total = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=page, size=size)
     return PageResult(items=items, total=total, page=page, size=size)
@@ -49,11 +60,7 @@ def export_entries(
     status: str | None = Query(default=None),
 ) -> StreamingResponse:
     service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
+    filters = assemble_filters(service, request.query_params)
     items, _ = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
     output = io.StringIO()

@@ -5,6 +5,31 @@ from app.services.base import BaseModuleService
 
 
 class QueueService(BaseModuleService):
+    def run_action(self, entry_id, action):
+        entry, message = super().run_action(entry_id, action)
+        if entry is not None and action == "队列确认":
+            self._write_back_handover(entry)
+        return entry, message
+
+    def _write_back_handover(self, entry):
+        """队列确认受理后，把真实接收结果回写路由交接清单。
+
+        用交接导出的旧字段（目标队列）核对采用的交接资料，只采用仍可执行
+        （未撤回）的队列交接依据。队列事务只回写本模块记录，交接清单的回写
+        需要独立的 routing 事务才能持久化。
+        """
+        from app.store import store
+        name = str(entry.get("队列名称") or "").strip()
+        if not name:
+            return
+        with store.edit("routing"):
+            for row in store.rows("routing"):
+                if row.get("status") == "已撤回":
+                    continue
+                if str(row.get("目标队列") or "").strip() != name:
+                    continue
+                row["附注"] = f"队列确认已接收：{name}"
+
     MODULE = "queue"
     ENTITY = "队列"
     OPERATION_TERM = "队列确认"
